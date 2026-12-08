@@ -13,7 +13,8 @@
 //
 // Messages in:  { type: "run", code, files: [{ name, path, size, file }] }
 //               { type: "text", id, file }   the text of each page (preview)
-// Messages out: { type: "ready" }, { type: "log", level, text },
+// Messages out: { type: "ready" }, { type: "log", level, text, table? },
+//               (table: { cols, rows } of a console.table, for a rich copy)
 //               { type: "download", name, content, mime },
 //               { type: "done", ok }, { type: "text", id, pages?, error? }
 import * as pdfplumber from "../pdfplumber/index.js";
@@ -45,22 +46,23 @@ function show(value, pretty = false) {
   }
 }
 
-const cell = (v) => {
-  const s = v === undefined || v === null ? "" : typeof v === "string" ? v : show(v);
-  const one = s.replace(/\s+/g, " ");
-  return one.length > 80 ? one.slice(0, 79) + "…" : one;
-};
+const cell = (v) => (v === undefined || v === null ? "" : typeof v === "string" ? v : show(v)).replace(/\s+/g, " ").trim();
+const cut = (s) => (s.length > 80 ? s.slice(0, 79) + "…" : s);
 
-/** console.table as text: aligned columns, readable when copied. */
+/** console.table: the log message, whose text has aligned columns (readable
+ * when copied as text), and the table itself (cells in full) for a copy
+ * that Word or Excel shows as a table. */
 function table(data) {
   const rows = Array.isArray(data) ? data : Object.values(data ?? {});
-  if (!rows.length) return "(tableau vide)";
+  if (!rows.length) return { type: "log", level: "log", text: "(tableau vide)" };
   const objects = rows.map((r) => (r !== null && typeof r === "object" && !Array.isArray(r) ? r : { valeur: r }));
   const cols = [...new Set(objects.flatMap((r) => Object.keys(r)))];
-  const lines = [cols, ...objects.map((r) => cols.map((c) => cell(r[c])))];
+  const cells = objects.map((r) => cols.map((c) => cell(r[c])));
+  const lines = [cols, ...cells.map((l) => l.map(cut))];
   const width = cols.map((_, i) => Math.max(...lines.map((l) => [...l[i]].length)));
   const fmt = (l) => l.map((s, i) => s + " ".repeat(width[i] - [...s].length)).join("  ").trimEnd();
-  return [fmt(lines[0]), width.map((w) => "─".repeat(w)).join("  "), ...lines.slice(1).map(fmt)].join("\n");
+  const text = [fmt(lines[0]), width.map((w) => "─".repeat(w)).join("  "), ...lines.slice(1).map(fmt)].join("\n");
+  return { type: "log", level: "log", text, table: { cols, rows: cells } };
 }
 
 // ---------------------------------------------------------------- errors
@@ -102,7 +104,7 @@ async function run(code, files) {
     dir: log("log"),
     warn: log("warn"),
     error: log("error"),
-    table: (data) => post({ type: "log", level: "log", text: table(data) }),
+    table: (data) => post(table(data)),
   };
   const open = (f, options) => pdfplumber.open(f?.file instanceof Blob ? f.file : f, options);
   const download = (name, content, mime = "text/plain;charset=utf-8") => {
@@ -123,7 +125,7 @@ async function run(code, files) {
     if (value !== undefined) {
       const isRows = Array.isArray(value) && value.length && value.every((v) => v && typeof v === "object" && !Array.isArray(v));
       post({ type: "log", level: "info", text: "→ valeur renvoyée :" });
-      post({ type: "log", level: "log", text: isRows ? table(value) : show(value, true) });
+      post(isRows ? table(value) : { type: "log", level: "log", text: show(value, true) });
     }
     post({ type: "done", ok: true });
   } catch (error) {

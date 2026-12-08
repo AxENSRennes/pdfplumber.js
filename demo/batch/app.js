@@ -275,7 +275,7 @@ function startWorker() {
       if (!running) status("Prêt · Ctrl+Entrée pour exécuter");
       buttons();
     } else if (data.type === "log") {
-      print(data.level, data.text);
+      print(data.level, data.text, data.table);
     } else if (data.type === "download") {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([data.content], { type: data.mime }));
@@ -298,7 +298,7 @@ function run() {
   if (running || !ready) return;
   running = true;
   runStart = performance.now();
-  $("output").replaceChildren();
+  clearOutput();
   status("Exécution… 0 s");
   timer = setInterval(() => status(`Exécution… ${Math.floor((performance.now() - runStart) / 1000)} s`), 1000);
   buttons();
@@ -340,7 +340,11 @@ function status(text) {
   $("status").textContent = text;
 }
 
-function print(level, text) {
+/** What the output shows, for a rich copy: { level, text, table? }. */
+let printed = [];
+
+function print(level, text, table) {
+  printed.push({ level, text, table });
   const out = $("output");
   const line = document.createElement("span");
   if (level !== "log") line.className = level;
@@ -350,8 +354,44 @@ function print(level, text) {
   if (atBottom) out.scrollTop = out.scrollHeight;
 }
 
-$("copy-output").addEventListener("click", () => copy($("output").textContent, "Sortie copiée"));
-$("clear-output").addEventListener("click", () => $("output").replaceChildren());
+function clearOutput() {
+  printed = [];
+  $("output").replaceChildren();
+}
+
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** The output as HTML for Word, Excel or Google Docs: console.table as real
+ * tables, the other lines as paragraphs. */
+function outputHtml() {
+  const font = "font-family:Calibri,Arial,sans-serif;font-size:10pt";
+  const td = `${font};border:1px solid #a6a6a6;padding:2pt 5pt;vertical-align:top`;
+  // a number, a file name...: on one line (a SIRET cut in two is unreadable)
+  const oneLine = (c) => !/\s/.test(c) && c.length <= 40;
+  const cell = (tag, c, extra = "") =>
+    `<${tag}${oneLine(c) ? " nowrap" : ""} style="${td}${oneLine(c) ? ";white-space:nowrap" : ""}${extra}">${esc(c)}</${tag}>`;
+  const colors = { error: "#c00000", warn: "#9c5700", info: "#595959" };
+  const parts = printed.map(({ level, text, table }) => {
+    if (table) {
+      // a column whose cells all hold on one line gets the width they need
+      // (Word and LibreOffice size columns by their content otherwise)
+      const width = table.cols.map((c, i) => {
+        const cells = [c, ...table.rows.map((r) => r[i])];
+        return cells.every(oneLine) ? Math.ceil(Math.max(...cells.map((x) => x.length)) * 5.8 + 14) : 0;
+      });
+      const cols = width.map((w) => (w ? `<col width="${Math.round(w * 4 / 3)}" style="width:${w}pt">` : "<col>")).join("");
+      const head = table.cols.map((c, i) => cell("th", c, `;background:#f2f2f2;text-align:left;font-weight:bold${width[i] ? `;width:${width[i]}pt` : ""}`)).join("");
+      const rows = table.rows.map((r) => `<tr>${r.map((c) => cell("td", c)).join("")}</tr>`).join("");
+      return `<table style="border-collapse:collapse;${font}"><colgroup>${cols}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table><p style="${font};margin:0">&nbsp;</p>`;
+    }
+    const color = colors[level] ? `;color:${colors[level]}` : "";
+    return `<p style="${font};margin:0 0 4pt${color}">${esc(text).replace(/\n/g, "<br>")}</p>`;
+  });
+  return `<html><body><!--StartFragment-->${parts.join("")}<!--EndFragment--></body></html>`;
+}
+
+$("copy-output").addEventListener("click", () => copy($("output").textContent, "Sortie copiée", outputHtml()));
+$("clear-output").addEventListener("click", clearOutput);
 
 // ---------------------------------------------------------------- preview
 
@@ -525,16 +565,27 @@ addEventListener("keydown", (event) => {
 
 // ---------------------------------------------------------------- misc
 
-async function copy(text, done) {
+/** Copies `text`, and `html` with it when given (what Word pastes). */
+async function copy(text, done, html) {
   try {
-    await navigator.clipboard.writeText(text);
+    if (html && typeof ClipboardItem !== "undefined")
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/plain": new Blob([text], { type: "text/plain" }),
+          "text/html": new Blob([html], { type: "text/html" }),
+        }),
+      ]);
+    else await navigator.clipboard.writeText(text);
   } catch {
-    const area = document.createElement("textarea");
-    area.value = text;
-    document.body.append(area);
-    area.select();
+    // no asynchronous clipboard (or not allowed): a copy event fills it
+    const fill = (event) => {
+      event.preventDefault();
+      event.clipboardData.setData("text/plain", text);
+      if (html) event.clipboardData.setData("text/html", html);
+    };
+    document.addEventListener("copy", fill, { once: true });
     document.execCommand("copy");
-    area.remove();
+    document.removeEventListener("copy", fill);
   }
   toast(done);
 }
