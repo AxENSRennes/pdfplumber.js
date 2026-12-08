@@ -12,9 +12,10 @@
 //   console        log, info, warn, error, table: written to the output
 //
 // Messages in:  { type: "run", code, files: [{ name, path, size, file }] }
+//               { type: "text", id, file }   the text of each page (preview)
 // Messages out: { type: "ready" }, { type: "log", level, text },
 //               { type: "download", name, content, mime },
-//               { type: "done", ok }
+//               { type: "done", ok }, { type: "text", id, pages?, error? }
 import * as pdfplumber from "../pdfplumber/index.js";
 
 const lib = new URL("../pdfplumber/", import.meta.url);
@@ -131,7 +132,24 @@ async function run(code, files) {
   }
 }
 
+async function text(id, file) {
+  try {
+    const pdf = await pdfplumber.open(file);
+    try {
+      const pages = [];
+      for (const page of await pdf.pages) pages.push(await page.extractText());
+      post({ type: "text", id, pages });
+    } finally {
+      await pdf.close();
+      await pdf.release();
+    }
+  } catch (error) {
+    post({ type: "text", id, error: `${error.name}: ${error.message}` });
+  }
+}
+
 onmessage = ({ data }) => {
   if (data.type === "run") run(data.code, data.files);
+  else if (data.type === "text") text(data.id, data.file);
 };
 post({ type: "ready" });

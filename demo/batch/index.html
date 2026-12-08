@@ -48,6 +48,22 @@
       </div>
       <pre id="output" aria-live="polite"></pre>
     </section>
+
+    <section class="preview" id="preview" aria-labelledby="preview-name" hidden>
+      <div class="head">
+        <h2 id="preview-name" class="ellipsis"></h2>
+        <span class="muted small" id="preview-info"></span>
+        <span class="grow"></span>
+        <div class="seg" role="group" aria-label="Affichage">
+          <button class="btn" id="view-pages" aria-pressed="true">Pages</button>
+          <button class="btn" id="view-text" aria-pressed="false">Texte</button>
+        </div>
+        <button class="btn" id="copy-text" hidden>Copier</button>
+        <button class="btn" id="preview-close" title="Fermer l'aperçu" aria-label="Fermer l'aperçu">✕</button>
+      </div>
+      <div class="pages" id="preview-pages"></div>
+      <pre class="ptext" id="preview-text" hidden></pre>
+    </section>
   </main>
 
   <div class="toast" id="toast" hidden></div>

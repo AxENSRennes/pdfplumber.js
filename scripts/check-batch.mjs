@@ -2,11 +2,14 @@
 // Drives the Atelier page of the built demo (demo/batch/, built by
 // scripts/build-demo.mjs) in real browsers: serves the folder under
 // /pdfplumber.js/ as GitHub Pages does, adds generated PDFs through the file
-// picker, runs the SIRET example and checks the SIRET it prints for each,
-// checks that the files are still there after a reload (OPFS), then checks
+// picker, runs the SIRET example and checks the company and number it
+// prints for each (Air France left out, scanned PDFs reported),
+// checks the preview of a file (its pages, its text), checks that the files
+// are still there after a reload (OPFS), then checks
 // code that does not compile, code that throws (the line is reported), a
 // returned value, download(), and stopping an endless script. Any console
-// error fails the run. Needs no network.
+// error fails the run. Needs no network (without it, the preview shows the
+// browser's own PDF viewer instead of pdf.js).
 //
 //   node scripts/check-batch.mjs [--dir demo/dist] [--browsers chromium,firefox,webkit]
 //                                [--screenshots DIR]
@@ -35,15 +38,23 @@ if (!existsSync(join(DIR, "batch/index.html"))) {
 // ---------------------------------------------------------------- PDFs
 
 /** A PDF whose pages show `lines` (one array of strings per page) in
- * Helvetica; strings are PDF literal-string bodies (\240 is a no-break
- * space in WinAnsi). */
+ * Helvetica; strings are PDF literal-string bodies in WinAnsi (\\351 is
+ * "é"). A page "image" is a scan: one picture and no text. */
 function pdf(pages) {
-  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", null, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"];
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    null,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    "<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 4 >>\nstream\n\x00\xff\xff\x00\nendstream",
+  ];
   const kids = [];
   for (const lines of pages) {
-    const content = `BT /F1 11 Tf 14 TL 50 780 Td ${lines.map((l) => `(${l}) '`).join(" ")} ET`;
+    const content =
+      lines === "image" ? "q 495 0 0 742 50 50 cm /Im1 Do Q" : `BT /F1 11 Tf 14 TL 50 780 Td ${lines.map((l) => `(${l}) '`).join(" ")} ET`;
     objects.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${objects.length} 0 R >>`);
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> /XObject << /Im1 4 0 R >> >> /Contents ${objects.length} 0 R >>`,
+    );
     kids.push(`${objects.length} 0 R`);
   }
   objects[1] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${kids.length} >>`;
@@ -77,23 +88,34 @@ function siret(siren, nic = 1) {
 }
 const spaced = (s, sep = " ") => `${s.slice(0, 3)}${sep}${s.slice(3, 6)}${sep}${s.slice(6, 9)}${sep}${s.slice(9)}`;
 
-const A = siret("732829320", 70);
-const B = siret("552100554", 10);
-const C = siret("443061841", 20);
-const D = siret("380129866", 40);
-const BAD = A.slice(0, 13) + String((Number(A[13]) + 1) % 10); // wrong key
-const POSTE = "35600000000001"; // La Poste: digit sum a multiple of 5
+const cleTva = (siren) => String((12 + 3 * (Number(siren) % 97)) % 97).padStart(2, "0");
+
+// fictitious companies, set out as the training agreements the page is for
+const S1 = siret("552100554", 10);
+const S2 = siret("443061841", 20);
+const S3 = siret("380129866", 40);
+const S4 = siret("732829320", 70);
+const TVA_SIREN = "303265045";
+const TVA = `FR${cleTva(TVA_SIREN)}${TVA_SIREN}`;
+const ORGANISME = [
+  "Entre les soussign\\351s :",
+  "Soci\\351t\\351 AIR France SIRET 420 495 178 00014, soci\\351t\\351 anonyme au capital social",
+  "126.748.775 euros, immatricul\\351e au RCS de Bobigny sous le num\\351ro 420 495 178, code APE 5110 Z,",
+  "enregistr\\351 sous le n\\260 11-95-0369395 aupr\\350s du pr\\351fet de r\\351gion",
+  "",
+];
+const DENOMMEE = (name) => `Ci-apr\\350s d\\351nomm\\351e ${name},`;
 
 const CASES = [
-  { name: "01-libelle.pdf", pages: [["FACTURE 2026-001", "Societe Exemple SAS", `SIRET : ${spaced(A)}`, "Total TTC : 1 200,00 EUR"]], siret: A, label: "oui" },
-  { name: "02-points.pdf", pages: [["Devis", `N SIRET ${spaced(B, ".")}`]], siret: B, label: "oui" },
-  { name: "03-sans-libelle.pdf", pages: [["Fournisseur", `Identifiant ${B}`, "Tel +33 1 23 45 67 89"]], siret: B, label: "non" },
-  { name: "04-code-postal.pdf", pages: [[`Siret: ${C} 75008 Paris`]], siret: C, label: "oui" },
-  { name: "05-deux-pages.pdf", pages: [[`Client : ${spaced(D)}`], ["Mentions legales", `SIRET\\240${spaced(A, "\\240")}`]], siret: A, label: "oui", all: `${A} ${D}`, page: 2 },
-  { name: "06-iban-seul.pdf", pages: [["IBAN FR76 3000 6000 0112 3456 7890 189", `Numero ${BAD}`]], siret: "", all: "" },
-  { name: "07-la-poste.pdf", pages: [[`SIRET ${spaced(POSTE)}`]], siret: POSTE, label: "oui" },
-  { name: "08-vide.pdf", pages: [[]], siret: "", all: "" },
-  { name: "09-casse.pdf", bytes: Buffer.from("ceci n'est pas un PDF"), error: true },
+  { name: "01-acme.pdf", pages: [[...ORGANISME, DENOMMEE("ACME Transports"), `SIRET ${S1}`, "72 Rue des Lilas, 76620 Le Havre, France"]], want: ["ACME Transports", S1, "SIRET"] },
+  { name: "02-bernard.pdf", pages: [[...ORGANISME, DENOMMEE("BERNARD & Co"), `SIRET ${S2}`, "14 Rue de la Paix"]], want: ["BERNARD & Co", S2, "SIRET"] },
+  { name: "03-incomplet.pdf", pages: [[...ORGANISME, DENOMMEE("HELIX"), "SIRET ou N\\260 TVA Intracommunautaire :790 151 716 00", "A\\351roport, 44346 Bouguenais,"]], want: ["HELIX", "79015171600", "SIRET incomplet"] },
+  { name: "04-tva.pdf", pages: [[...ORGANISME, DENOMMEE("Delta SARL"), `N\\260 TVA : ${TVA.slice(0, 4)} ${TVA_SIREN}`]], want: ["Delta SARL", TVA, "TVA intracom."] },
+  { name: "05-code-postal.pdf", pages: [[DENOMMEE("Omega"), `Siret : ${spaced(S3)} 75008 Paris`]], want: ["Omega", S3, "SIRET"] },
+  { name: "06-deux-pages.pdf", pages: [ORGANISME, [DENOMMEE("Kappa"), `Identifiant ${S4}`]], want: ["Kappa", S4, "SIRET"] },
+  { name: "07-air-france-seul.pdf", pages: [ORGANISME], want: ["?", "", "aucun numéro"] },
+  { name: "08-photo.pdf", pages: ["image"], want: ["", "", "PHOTO (pas de texte)"] },
+  { name: "09-casse.pdf", bytes: Buffer.from("ceci n'est pas un PDF"), want: ["", "", /^illisible : .*Root/] },
 ];
 
 const pdfDir = join(tmpdir(), `check-batch-${process.pid}`);
@@ -150,7 +172,7 @@ function parseTable(text) {
   const cols = [...header.matchAll(/\S+/g)].map((m) => ({ name: m[0], start: m.index }));
   const rows = [];
   for (const line of lines.slice(at + 2)) {
-    if (!line.trim() || !/^\S/.test(line) || line.includes(" / ")) break;
+    if (!line.trim() || !/^\S/.test(line)) break;
     rows.push(Object.fromEntries(cols.map((c, i) => [c.name, line.slice(c.start, cols[i + 1]?.start).trim()])));
   }
   return rows;
@@ -181,17 +203,13 @@ for (const name of BROWSERS) {
     const byFile = Object.fromEntries(parseTable(out).map((r) => [r.fichier, r]));
     for (const c of CASES) {
       const r = byFile[c.name];
-      if (!r) {
-        check(false, `${c.name}: a row`, out.slice(0, 400));
-        continue;
-      }
-      const all = (c.all ?? c.siret ?? "").split(" ").filter(Boolean);
-      const want = { siret: c.siret ?? "", page: c.siret ? String(c.page ?? 1) : "", autres: all.slice(1).join(" ") };
-      const got = { siret: r.siret, page: r.page, autres: r.autres };
-      check(JSON.stringify(got) === JSON.stringify(want), `${c.name}: ${c.siret || "no SIRET"}`, `${JSON.stringify(got)} != ${JSON.stringify(want)}`);
+      const got = r ? [r.entreprise, r.numero, r.nature] : null;
+      const ok = got && got.every((v, i) => (c.want[i] instanceof RegExp ? c.want[i].test(v) : v === c.want[i]));
+      check(ok, `${c.name}: ${c.want.filter((w) => typeof w === "string" && w).join(" | ") || c.want[2]}`, `${JSON.stringify(got)}\n${out}`);
     }
-    check(/09-casse\.pdf : .*Root/.test(out), "broken file reported", out);
-    check(out.includes("6 / 9 PDF avec un SIRET"), "summary line");
+    check(!out.includes("42049517800014"), "the Air France SIRET is left out");
+    check(out.trimEnd().endsWith("9 PDF : 6 avec numéro, 1 photo(s), 2 sans numéro"), "summary line", out);
+    check(out.trim().split("\n").length === CASES.length + 3, "output: the table and one line", out);
     check((await page.locator("#status").textContent()).startsWith("Terminé"), "status");
 
     if (SHOTS) {
@@ -200,6 +218,25 @@ for (const name of BROWSERS) {
       check(await page.locator("#stop").isHidden(), "no stop button when idle");
       await page.screenshot({ path: join(SHOTS, `batch-${name}.png`) });
     }
+
+    // the preview: pages drawn by pdf.js (from a CDN), or the browser's own
+    // viewer without network; the text pdfplumber.js extracts
+    await page.locator("#tree li.file", { hasText: "06-deux-pages" }).click();
+    await page
+      .waitForFunction(() => document.querySelector("#preview-pages .page[data-drawn], #preview-pages iframe"), null, { timeout: 30_000 })
+      .then(
+        () => check(true, "preview shows the pages"),
+        () => check(false, "preview shows the pages"),
+      );
+    check((await page.locator("#tree li.selected").textContent()).includes("06-deux-pages"), "previewed file selected");
+    await page.click("#view-text");
+    await page.waitForFunction((a) => document.getElementById("preview-text").textContent.replace(/\s/g, "").includes(`Identifiant${a}`), S4, { timeout: 30_000 }).then(
+      () => check(true, "preview text"),
+      async () => check(false, "preview text", await page.locator("#preview-text").textContent()),
+    );
+    check(await page.locator("#copy-text").isVisible(), "copy button in text view");
+    await page.click("#preview-close");
+    check(await page.locator("#preview").isHidden(), "preview closed");
 
     // the files and the code stay after a reload
     await page.locator("#editor").fill("// gardé\nreturn files.length;");
@@ -224,8 +261,8 @@ for (const name of BROWSERS) {
       page.waitForEvent("download"),
       runCode(page, "download('liste.csv', files.map((f) => f.name).join('\\n'));\nreturn files.slice(0, 2).map((f) => ({ nom: f.name, taille: f.size }));"),
     ]);
-    check(download.suggestedFilename() === "liste.csv" && readFileSync(await download.path(), "utf8").startsWith("01-libelle.pdf\n"), "download()");
-    check(parseTable(tabled)[1]?.nom === "02-points.pdf", "returned rows as a table", tabled);
+    check(download.suggestedFilename() === "liste.csv" && readFileSync(await download.path(), "utf8").startsWith("01-acme.pdf\n"), "download()");
+    check(parseTable(tabled)[1]?.nom === "02-bernard.pdf", "returned rows as a table", tabled);
 
     // an endless script is stopped
     await page.locator("#editor").fill("for (;;) {}");
@@ -237,7 +274,7 @@ for (const name of BROWSERS) {
 
     // the example comes back
     await page.click("#example");
-    check((await page.locator("#editor").inputValue()).includes("function siretValide"), "example button");
+    check((await page.locator("#editor").inputValue()).includes("const EXCLURE"), "example button");
 
     // emptying the list empties the storage
     await page.click("#clear-files");
