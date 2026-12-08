@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Atelier PDF · pdfplumber.js</title>
+  <meta name="description" content="Des PDF et un éditeur JavaScript avec pdfplumber.js, dans le navigateur. Les fichiers ne quittent pas l'ordinateur." />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <header class="bar">
+    <strong>Atelier PDF</strong>
+    <span class="muted">JavaScript + <a href="https://github.com/AxENSRennes/pdfplumber.js/blob/main/docs/public-api.md">pdfplumber.js</a> · tout reste dans ce navigateur</span>
+  </header>
+
+  <main class="app">
+    <aside class="files" id="dropzone" aria-labelledby="h-files">
+      <div class="head">
+        <h2 id="h-files">Fichiers <span class="muted" id="file-count"></span></h2>
+        <button class="btn" id="clear-files" title="Retirer tous les fichiers" disabled>Vider</button>
+      </div>
+      <div class="add">
+        <label class="btn" for="pick-files">+ PDF</label>
+        <input id="pick-files" type="file" accept="application/pdf,.pdf" multiple hidden />
+        <label class="btn" for="pick-folder">+ Dossier</label>
+        <input id="pick-folder" type="file" webkitdirectory multiple hidden />
+      </div>
+      <ul class="tree" id="tree"></ul>
+      <p class="empty" id="empty-files">Glissez des PDF ou un dossier ici.</p>
+      <p class="muted small" id="storage-note"></p>
+    </aside>
+
+    <section class="code" aria-label="Script">
+      <div class="head">
+        <button class="btn primary" id="run" disabled>▶ Exécuter</button>
+        <button class="btn" id="stop" hidden>■ Arrêter</button>
+        <span class="muted small" id="status">Chargement…</span>
+        <span class="grow"></span>
+        <button class="btn" id="example" title="Remplacer le code par l'exemple">Exemple SIRET</button>
+        <button class="btn" id="copy-code">Copier le code</button>
+      </div>
+      <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Code JavaScript"></textarea>
+      <div class="head">
+        <h2>Sortie</h2>
+        <span class="grow"></span>
+        <button class="btn" id="copy-output">Copier la sortie</button>
+        <button class="btn" id="clear-output">Effacer</button>
+      </div>
+      <pre id="output" aria-live="polite"></pre>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
