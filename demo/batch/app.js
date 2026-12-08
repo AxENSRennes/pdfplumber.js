@@ -361,15 +361,19 @@ function clearOutput() {
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** The output as HTML for Word, Excel or Google Docs: console.table as real
- * tables, the other lines as paragraphs. */
+/** The output as HTML for Word, Excel, LibreOffice or Google Docs:
+ * console.table as real tables, the other lines as paragraphs. */
 function outputHtml() {
   const font = "font-family:Calibri,Arial,sans-serif;font-size:10pt";
   const td = `${font};border:1px solid #a6a6a6;padding:2pt 5pt;vertical-align:top`;
   // a number, a file name...: on one line (a SIRET cut in two is unreadable)
   const oneLine = (c) => !/\s/.test(c) && c.length <= 40;
+  // long numbers (SIRET...) and numbers with leading zeros stay text in a
+  // spreadsheet: Excel (mso-number-format) and LibreOffice (sdnum) would
+  // otherwise show 5,52101E+13 or drop the zeros
+  const asText = (c) => /^\d{8,}$/.test(c) || /^0\d+$/.test(c);
   const cell = (tag, c, extra = "") =>
-    `<${tag}${oneLine(c) ? " nowrap" : ""} style="${td}${oneLine(c) ? ";white-space:nowrap" : ""}${extra}">${esc(c)}</${tag}>`;
+    `<${tag}${oneLine(c) ? " nowrap" : ""}${asText(c) ? ' sdnum="1036;0;@"' : ""} style="${td}${oneLine(c) ? ";white-space:nowrap" : ""}${asText(c) ? ";mso-number-format:'\\@'" : ""}${extra}">${esc(c)}</${tag}>`;
   const colors = { error: "#c00000", warn: "#9c5700", info: "#595959" };
   const parts = printed.map(({ level, text, table }) => {
     if (table) {

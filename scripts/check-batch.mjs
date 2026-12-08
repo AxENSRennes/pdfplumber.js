@@ -251,6 +251,10 @@ for (const name of BROWSERS) {
       check(clip.text === out, "copied text: the output as shown");
       const cells = (clip.html ?? "").match(/<td[\s>][^>]*>?[^<]*<\/td>/g)?.length ?? 0;
       check(/<table[\s>]/.test(clip.html ?? "") && cells === CASES.length * 4 && clip.html.includes(`>${S1}</td>`) && clip.html.includes("<th"), "copied HTML: a table for Word", (clip.html ?? "").slice(0, 300));
+      // a SIRET stays text in a spreadsheet, a file name is left alone
+      const siretCell = (clip.html ?? "").match(new RegExp(`<td[^>]*>${S1}</td>`))?.[0] ?? "";
+      check(/mso-number-format:'\\@'/.test(siretCell) && /sdnum="[^"]*@"/.test(siretCell), "copied HTML: SIRET as text for Excel", siretCell);
+      check(!/<td[^>]*mso-number-format[^>]*>01-acme\.pdf</.test(clip.html ?? ""), "copied HTML: file names not forced to text");
     }
 
     if (SHOTS) {
