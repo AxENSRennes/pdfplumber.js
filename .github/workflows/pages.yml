@@ -1,7 +1,7 @@
 # The online demo (demo/) on GitHub Pages: builds the package as it ships
 # (scripts/build.mjs: WebAssembly engine, CMaps, browser build), then the
 # demo's static folder (scripts/build-demo.mjs), checks it in Chromium
-# (scripts/check-demo.mjs, and its batch page with scripts/check-batch.mjs),
+# (scripts/check-demo.mjs, and its workshop page with scripts/check-batch.mjs),
 # and deploys it.
 #
 # Needs Settings > Pages > Source: "GitHub Actions".

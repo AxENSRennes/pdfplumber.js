@@ -1,18 +1,20 @@
-// Worker of the batch page (batch.js): opens each PDF with pdfplumber.js and
-// runs the user's script on it, away from the page, so that a slow or
-// endless script never freezes it (the page stops a run by terminating this
-// worker). The engine runs in this worker's own thread (worker: false).
+// Worker of the Atelier page (app.js): runs the user's code with
+// pdfplumber.js, away from the page, so that a slow or endless script never
+// freezes it (the page stops a run by terminating this worker). The engine
+// runs in this worker's own thread (worker: false).
 //
-// Messages in:
-//   { type: "run", code, files: File[] }   run `traiter(doc)` on each file
-//   { type: "text", file: File }           the text of each page of a file
-// Messages out:
-//   { type: "log", level, file?, text }    console output of the script
-//   { type: "start", index }               file `index` is being processed
-//   { type: "result", index, rows, ms }    rows returned for file `index`
-//   { type: "error", index, message, ms }  file `index` failed
-//   { type: "done" } / { type: "fatal", message }
-//   { type: "text", pages: string[] } / { type: "text-error", message }
+// The code is the body of an async function, so it can use `await` and
+// `return`, with these in scope:
+//   files          [{ name, path, size, file }]: the PDFs of the page
+//   open(f, opts)  pdfplumber.open() of a file of `files` (or of a Blob...)
+//   pdfplumber     the whole pdfplumber.js module
+//   download(name, content, type?)  saves a file (text, CSV...) from the page
+//   console        log, info, warn, error, table: written to the output
+//
+// Messages in:  { type: "run", code, files: [{ name, path, size, file }] }
+// Messages out: { type: "ready" }, { type: "log", level, text },
+//               { type: "download", name, content, mime },
+//               { type: "done", ok }
 import * as pdfplumber from "../pdfplumber/index.js";
 
 const lib = new URL("../pdfplumber/", import.meta.url);
@@ -22,150 +24,114 @@ pdfplumber.configure({
   worker: false,
 });
 
+const AsyncFunction = (async () => {}).constructor;
 const post = (message) => postMessage(message);
 
-function show(value) {
+// ---------------------------------------------------------------- formatting
+
+function show(value, pretty = false) {
   if (typeof value === "string") return value;
+  if (value === undefined) return "undefined";
+  if (typeof value === "function") return `[fonction ${value.name || "anonyme"}]`;
   if (value instanceof Error) return `${value.name}: ${value.message}`;
   try {
-    return JSON.stringify(value, (_, v) => (typeof v === "bigint" ? String(v) : v)) ?? String(value);
+    const replacer = (_, v) => (typeof v === "bigint" ? String(v) : v);
+    const short = JSON.stringify(value, replacer);
+    if (short === undefined) return String(value);
+    return pretty && short.length > 100 ? JSON.stringify(value, replacer, 2) : short;
   } catch {
     return String(value);
   }
 }
 
-/** The line of the user's script in an error's stack, or null. The code is
- * compiled with `new Function`, whose own header shifts the lines by an
- * amount that depends on the browser: measured once by `probe`. */
-const FRAME = /(?:<anonymous>|> Function|> eval):(\d+):\d+/;
+const cell = (v) => {
+  const s = v === undefined || v === null ? "" : typeof v === "string" ? v : show(v);
+  const one = s.replace(/\s+/g, " ");
+  return one.length > 80 ? one.slice(0, 79) + "…" : one;
+};
+
+/** console.table as text: aligned columns, readable when copied. */
+function table(data) {
+  const rows = Array.isArray(data) ? data : Object.values(data ?? {});
+  if (!rows.length) return "(tableau vide)";
+  const objects = rows.map((r) => (r !== null && typeof r === "object" && !Array.isArray(r) ? r : { valeur: r }));
+  const cols = [...new Set(objects.flatMap((r) => Object.keys(r)))];
+  const lines = [cols, ...objects.map((r) => cols.map((c) => cell(r[c])))];
+  const width = cols.map((_, i) => Math.max(...lines.map((l) => [...l[i]].length)));
+  const fmt = (l) => l.map((s, i) => s + " ".repeat(width[i] - [...s].length)).join("  ").trimEnd();
+  return [fmt(lines[0]), width.map((w) => "─".repeat(w)).join("  "), ...lines.slice(1).map(fmt)].join("\n");
+}
+
+// ---------------------------------------------------------------- errors
+
+/** The line of the user's code in an error's stack, or null. `new
+ * AsyncFunction` adds a header whose length depends on the browser: measured
+ * once by throwing from line 1 of a probe. */
+const FRAME = /(?:<anonymous>|> (?:Async)?Function|> eval):(\d+):\d+/;
 let shift = null;
-function lineOf(error) {
-  if (shift === null) {
-    try {
-      new Function('"use strict";\nthrow new Error("probe");')();
-    } catch (e) {
-      const m = FRAME.exec(String(e?.stack));
-      shift = m ? Number(m[1]) - 1 : NaN; // the probe throws where line 1 of a script would be
-    }
+async function measureShift() {
+  try {
+    await new AsyncFunction('"use strict";\nthrow new Error("probe");')();
+  } catch (e) {
+    const m = FRAME.exec(String(e?.stack));
+    shift = m ? Number(m[1]) - 1 : NaN;
   }
-  const m = FRAME.exec(String(error?.stack));
-  const line = m ? Number(m[1]) - shift : NaN;
-  return Number.isFinite(line) && line > 0 ? line : null;
 }
 
 function describe(error) {
-  const base = error instanceof Error ? `${error.name}: ${error.message}` : `Erreur : ${show(error)}`;
-  const line = lineOf(error);
-  return line ? `${base} (ligne ${line} du script)` : base;
+  if (!(error instanceof Error)) return `Erreur : ${show(error)}`;
+  const m = FRAME.exec(String(error.stack));
+  const line = m ? Number(m[1]) - shift : NaN;
+  const where = Number.isFinite(line) && line > 0 ? ` (ligne ${line})` : "";
+  return `${error.name}: ${error.message}${where}`;
 }
 
-/** Rows as the page shows them: plain objects of cloneable values. */
-function rows(value) {
-  if (value === undefined || value === null) return [{}];
-  const list = Array.isArray(value) ? value : [value];
-  return list.map((row) => {
-    if (row === null || typeof row !== "object" || Array.isArray(row)) return { resultat: plain(row) };
-    return Object.fromEntries(Object.entries(row).map(([k, v]) => [k, plain(v)]));
-  });
-}
-function plain(v) {
-  if (v === null || v === undefined) return "";
-  if (["string", "number", "boolean"].includes(typeof v)) return v;
-  return show(v);
-}
-
-async function withDocument(file, fn) {
-  const pdf = await pdfplumber.open(file);
-  try {
-    return await fn(pdf);
-  } finally {
-    await pdf.close();
-    await pdf.release();
-  }
-}
+// ---------------------------------------------------------------- run
 
 async function run(code, files) {
-  let current = null; // name of the file being processed, for the logs
+  if (shift === null) await measureShift();
   const log =
-    (level) =>
+    (level, pretty = true) =>
     (...args) =>
-      post({ type: "log", level, file: current, text: args.map(show).join(" ") });
+      post({ type: "log", level, text: args.map((a) => show(a, pretty)).join(" ") });
   const scriptConsole = {
     log: log("log"),
     info: log("log"),
     debug: log("log"),
+    dir: log("log"),
     warn: log("warn"),
     error: log("error"),
-    table: log("log"),
+    table: (data) => post({ type: "log", level: "log", text: table(data) }),
+  };
+  const open = (f, options) => pdfplumber.open(f?.file instanceof Blob ? f.file : f, options);
+  const download = (name, content, mime = "text/plain;charset=utf-8") => {
+    const body = content instanceof Blob || typeof content === "string" ? content : show(content, true);
+    post({ type: "download", name: String(name), content: body, mime });
   };
 
-  let traiter;
+  let fn;
   try {
-    const factory = new Function(
-      "console",
-      "pdfplumber",
-      `"use strict";\n${code}\n;return typeof traiter === "function" ? traiter : null;`,
-    );
-    traiter = factory(scriptConsole, pdfplumber);
+    fn = new AsyncFunction("files", "open", "pdfplumber", "download", "console", `"use strict";\n${code}`);
   } catch (error) {
-    post({ type: "fatal", message: `Le script ne se compile pas. ${describe(error)}` });
+    post({ type: "log", level: "error", text: `Le code ne se compile pas. ${error.name}: ${error.message}` });
+    post({ type: "done", ok: false });
     return;
   }
-  if (!traiter) {
-    post({ type: "fatal", message: "Le script doit définir une fonction `async function traiter(doc) { ... }`." });
-    return;
-  }
-
-  for (let index = 0; index < files.length; index++) {
-    const file = files[index];
-    current = file.name;
-    post({ type: "start", index });
-    const t0 = performance.now();
-    try {
-      const value = await withDocument(file, async (pdf) => {
-        const pages = await pdf.pages;
-        const doc = {
-          nom: file.name,
-          taille: file.size,
-          pdf,
-          pages,
-          async texte(options) {
-            const out = [];
-            for (const page of pages) out.push(await page.extractText(options));
-            return out.join("\n\n");
-          },
-        };
-        return traiter(doc);
-      });
-      let out = rows(value);
-      try {
-        structuredClone(out);
-      } catch {
-        out = JSON.parse(JSON.stringify(out));
-      }
-      post({ type: "result", index, rows: out, ms: performance.now() - t0 });
-    } catch (error) {
-      post({ type: "error", index, message: describe(error), ms: performance.now() - t0 });
+  try {
+    const value = await fn(files, open, pdfplumber, download, scriptConsole);
+    if (value !== undefined) {
+      const isRows = Array.isArray(value) && value.length && value.every((v) => v && typeof v === "object" && !Array.isArray(v));
+      post({ type: "log", level: "info", text: "→ valeur renvoyée :" });
+      post({ type: "log", level: "log", text: isRows ? table(value) : show(value, true) });
     }
-  }
-  post({ type: "done" });
-}
-
-async function text(file) {
-  try {
-    const pages = await withDocument(file, async (pdf) => {
-      const out = [];
-      for (const page of await pdf.pages) out.push(await page.extractText());
-      return out;
-    });
-    post({ type: "text", pages });
+    post({ type: "done", ok: true });
   } catch (error) {
-    post({ type: "text-error", message: describe(error) });
+    post({ type: "log", level: "error", text: describe(error) });
+    post({ type: "done", ok: false });
   }
 }
 
 onmessage = ({ data }) => {
   if (data.type === "run") run(data.code, data.files);
-  else if (data.type === "text") text(data.file);
 };
 post({ type: "ready" });

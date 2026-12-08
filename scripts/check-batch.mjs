@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Drives the batch page of the built demo (demo/batch/, built by
+// Drives the Atelier page of the built demo (demo/batch/, built by
 // scripts/build-demo.mjs) in real browsers: serves the folder under
 // /pdfplumber.js/ as GitHub Pages does, adds generated PDFs through the file
-// picker, runs the default SIRET script and checks the SIRET found in each,
-// then checks a script that does not compile, a script that throws (the
-// line is reported), stopping an endless script, the text view and the CSV
-// download. Any console error fails the run. Needs no network.
+// picker, runs the SIRET example and checks the SIRET it prints for each,
+// checks that the files are still there after a reload (OPFS), then checks
+// code that does not compile, code that throws (the line is reported), a
+// returned value, download(), and stopping an endless script. Any console
+// error fails the run. Needs no network.
 //
 //   node scripts/check-batch.mjs [--dir demo/dist] [--browsers chromium,firefox,webkit]
 //                                [--screenshots DIR]
@@ -131,104 +132,118 @@ function check(ok, what, detail = "") {
   if (!ok) failures++;
 }
 
-const results = (page) =>
-  page.evaluate(() => {
-    const t = document.getElementById("results");
-    const cols = [...t.querySelectorAll("thead th")].map((th) => th.textContent);
-    return [...t.querySelectorAll("tbody tr")].map((tr) => Object.fromEntries([...tr.cells].map((c, i) => [cols[i], c.textContent])));
-  });
-const status = (page) => page.locator("#run-status").textContent();
-const waitIdle = (page, timeout = 120_000) =>
-  page.waitForFunction(() => document.getElementById("stop").hidden && !document.getElementById("run").disabled, null, { timeout });
-const setScript = (page, code) => page.locator("#editor").fill(code);
+const output = (page) => page.locator("#output").textContent();
+const runCode = async (page, code) => {
+  if (code !== undefined) await page.locator("#editor").fill(code);
+  await page.click("#run");
+  await page.waitForFunction(() => document.getElementById("stop").hidden && !document.getElementById("run").disabled, null, { timeout: 120_000 });
+  return output(page);
+};
+
+/** The rows of the first text table (console.table) in `text`, cut at the
+ * columns of its header. */
+function parseTable(text) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l, i) => /^─/.test(lines[i + 1] ?? ""));
+  if (at < 0) return [];
+  const header = lines[at];
+  const cols = [...header.matchAll(/\S+/g)].map((m) => ({ name: m[0], start: m.index }));
+  const rows = [];
+  for (const line of lines.slice(at + 2)) {
+    if (!line.trim() || !/^\S/.test(line) || line.includes(" / ")) break;
+    rows.push(Object.fromEntries(cols.map((c, i) => [c.name, line.slice(c.start, cols[i + 1]?.start).trim()])));
+  }
+  return rows;
+}
 
 const engines = { chromium, firefox, webkit };
 for (const name of BROWSERS) {
   console.log(name);
   const browser = await engines[name].launch();
-  const context = await browser.newContext({ acceptDownloads: true });
+  const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1 });
   const page = await context.newPage();
   const errors = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("dialog", (d) => d.accept());
+  const isReady = () => page.waitForFunction(() => document.getElementById("status").textContent.startsWith("Prêt"), null, { timeout: 60_000 });
   try {
     await page.goto(URL_);
-    await page.waitForFunction(() => document.getElementById("run-status").textContent.startsWith("Prêt"), null, { timeout: 60_000 });
+    await isReady();
     check(true, "engine ready");
 
     await page.setInputFiles("#pick-files", files);
-    check((await page.locator("#files tbody tr").count()) === CASES.length, `${CASES.length} files listed`);
+    await page.waitForFunction((n) => document.querySelectorAll("#tree li.file").length === n, CASES.length, { timeout: 30_000 });
+    check(true, `${CASES.length} files listed`);
 
-    // default script
-    await page.click("#run");
-    await waitIdle(page);
-    const rows = await results(page);
-    const byFile = Object.fromEntries(rows.map((r) => [r.fichier, r]));
+    // the SIRET example
+    const out = await runCode(page);
+    const byFile = Object.fromEntries(parseTable(out).map((r) => [r.fichier, r]));
     for (const c of CASES) {
       const r = byFile[c.name];
       if (!r) {
-        check(false, `${c.name}: a row`);
+        check(false, `${c.name}: a row`, out.slice(0, 400));
         continue;
       }
-      if (c.error) {
-        check(!!r.erreur, `${c.name}: error reported`, JSON.stringify(r));
-        continue;
-      }
-      const want = { siret: c.siret, tous_les_siret: c.all ?? c.siret };
-      if (c.label) want.apres_mot_siret = c.label;
-      if (c.page) want.page = String(c.page);
-      const got = Object.fromEntries(Object.keys(want).map((k) => [k, r[k]]));
+      const all = (c.all ?? c.siret ?? "").split(" ").filter(Boolean);
+      const want = { siret: c.siret ?? "", page: c.siret ? String(c.page ?? 1) : "", autres: all.slice(1).join(" ") };
+      const got = { siret: r.siret, page: r.page, autres: r.autres };
       check(JSON.stringify(got) === JSON.stringify(want), `${c.name}: ${c.siret || "no SIRET"}`, `${JSON.stringify(got)} != ${JSON.stringify(want)}`);
     }
-    const s = await status(page);
-    check(/Terminé\. 9 fichiers traités .*2 sans résultat, 1 erreur\./.test(s), "summary", s);
-
-    // CSV download keeps every digit for Excel
-    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download-csv")]);
-    const csv = readFileSync(await download.path(), "utf8");
-    check(csv.startsWith("﻿fichier;siret;") && csv.includes(`;="${A}";`), "CSV for Excel", csv.slice(0, 120));
+    check(/09-casse\.pdf : .*Root/.test(out), "broken file reported", out);
+    check(out.includes("6 / 9 PDF avec un SIRET"), "summary line");
+    check((await page.locator("#status").textContent()).startsWith("Terminé"), "status");
 
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
-      await page.screenshot({ path: join(SHOTS, `batch-${name}.png`), fullPage: true });
+      await page.waitForFunction(() => document.getElementById("toast").hidden, null, { timeout: 5_000 });
+      check(await page.locator("#stop").isHidden(), "no stop button when idle");
+      await page.screenshot({ path: join(SHOTS, `batch-${name}.png`) });
     }
 
-    // text view
-    await page.locator("#files tbody tr").first().getByText("Texte").click();
-    await page.waitForFunction((a) => document.getElementById("textview-body").textContent.includes(a), spaced(A), { timeout: 30_000 });
-    check(true, "text view");
-    await page.click("#textview-close");
+    // the files and the code stay after a reload
+    await page.locator("#editor").fill("// gardé\nreturn files.length;");
+    await page.reload();
+    await isReady();
+    await page.waitForFunction((n) => document.querySelectorAll("#tree li.file").length === n, CASES.length, { timeout: 30_000 }).then(
+      () => check(true, "files kept after a reload"),
+      () => check(false, "files kept after a reload"),
+    );
+    check((await page.locator("#editor").inputValue()).startsWith("// gardé"), "code kept after a reload");
+    check((await runCode(page)).includes("→ valeur renvoyée :\n9"), "returned value");
 
-    // a script that does not compile
-    await setScript(page, "async function traiter(doc) {\n  return {\n}\n");
-    await page.click("#run");
-    await waitIdle(page);
-    check((await status(page)).startsWith("Le script ne se compile pas."), "syntax error reported", await status(page));
+    // code that does not compile
+    check((await runCode(page, "for (const f of files) {\n")).startsWith("Le code ne se compile pas."), "syntax error reported");
 
-    // a script that throws: the line is reported, other files go on
-    await setScript(page, "// line 1\nasync function traiter(doc) {\n  if (doc.nom.startsWith('02')) null.x;\n  console.log('ok', doc.pages.length);\n  return { pages: doc.pages.length };\n}\n");
-    await page.click("#run");
-    await waitIdle(page);
-    const thrown = await results(page);
-    const failed = thrown.find((r) => r.fichier === "02-points.pdf");
-    check(/TypeError.*\(ligne 3 du script\)/.test(failed?.erreur ?? ""), "runtime error with its line", failed?.erreur);
-    check(thrown.find((r) => r.fichier === "05-deux-pages.pdf")?.pages === "2", "other files still run");
-    check((await page.locator("#log").textContent()).includes("[01-libelle.pdf] ok 1"), "console.log in the journal");
+    // code that throws: its line is reported, after its output
+    const thrown = await runCode(page, "// ligne 1\nconsole.log('avant');\nconst x = null;\nx.y;\n");
+    check(/^avant\nTypeError: .*\(ligne 4\)/.test(thrown), "runtime error with its line", thrown);
+
+    // console.table of a returned array, download()
+    const [download, tabled] = await Promise.all([
+      page.waitForEvent("download"),
+      runCode(page, "download('liste.csv', files.map((f) => f.name).join('\\n'));\nreturn files.slice(0, 2).map((f) => ({ nom: f.name, taille: f.size }));"),
+    ]);
+    check(download.suggestedFilename() === "liste.csv" && readFileSync(await download.path(), "utf8").startsWith("01-libelle.pdf\n"), "download()");
+    check(parseTable(tabled)[1]?.nom === "02-points.pdf", "returned rows as a table", tabled);
 
     // an endless script is stopped
-    await setScript(page, "async function traiter(doc) {\n  for (;;) {}\n}\n");
+    await page.locator("#editor").fill("for (;;) {}");
     await page.click("#run");
-    await page.waitForFunction(() => document.getElementById("run-status").textContent.startsWith("Traitement 1 /"), null, { timeout: 30_000 });
+    await page.waitForFunction(() => document.getElementById("status").textContent.startsWith("Exécution"), null, { timeout: 10_000 });
     await page.click("#stop");
-    await page.waitForFunction(() => document.getElementById("run-status").textContent.startsWith("Arrêté."), null, { timeout: 10_000 });
-    check(true, "endless script stopped");
-    await page.waitForFunction(() => !document.getElementById("run").disabled, null, { timeout: 60_000 });
-    check(true, "engine restarted");
+    await isReady();
+    check((await page.locator("#status").textContent()).startsWith("Prêt") && (await output(page)).includes("Arrêté"), "endless script stopped, engine restarted");
 
-    // the reset brings the SIRET script back
-    await page.click("#reset-script");
-    check((await page.locator("#editor").inputValue()).includes("function siretValide"), "reset script");
+    // the example comes back
+    await page.click("#example");
+    check((await page.locator("#editor").inputValue()).includes("function siretValide"), "example button");
+
+    // emptying the list empties the storage
+    await page.click("#clear-files");
+    await page.reload();
+    await isReady();
+    check((await page.locator("#tree li").count()) === 0, "file list emptied");
 
     check(errors.length === 0, "no console error", errors.join(" | "));
   } catch (error) {

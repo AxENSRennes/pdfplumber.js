@@ -9,8 +9,8 @@
 //
 // Output:
 //   index.html, app.js, style.css      the page (demo/)
-//   batch/                             the batch page (demo/batch/: run a
-//                                      script on many PDFs, in French)
+//   batch/                             the PDF workshop (demo/batch/, in
+//                                      French): PDFs and a JavaScript editor
 //   pdfplumber/                        the browser build, as the README's
 //                                      esbuild recipe copies it: index.js
 //                                      and its chunks, worker.js,

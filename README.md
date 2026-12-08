@@ -18,9 +18,9 @@ and it is about 6 times as fast as Python pdfplumber.
 **[Try it in your browser →](https://axensrennes.github.io/pdfplumber.js/)** Drop a PDF and see its
 words, lines and tables, extracted on your machine.
 
-**[Batch page (in French) →](https://axensrennes.github.io/pdfplumber.js/batch/)**
-Run a JavaScript script on many PDFs at once (by default, it finds the
-French SIRET numbers in each) and copy or download the results as a table.
+**[PDF workshop (in French) →](https://axensrennes.github.io/pdfplumber.js/batch/)**
+Drop many PDFs and run your own JavaScript on them, with pdfplumber.js
+already loaded (the example finds the French SIRET number of each).
 
 - [Why pdfplumber.js](#why-pdfplumberjs)
 - [What works](#what-works)
