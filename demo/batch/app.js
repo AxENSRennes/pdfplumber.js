@@ -5,6 +5,8 @@
 // pdf.js (from a CDN; the browser's own viewer when pdf.js cannot load) or
 // the text pdfplumber.js extracts. Nothing leaves the browser.
 
+import { highlight } from "./highlight.js";
+
 const CODE_KEY = "pdfplumber-atelier-code";
 const EXAMPLE_URL = new URL("exemple-siret.js", import.meta.url);
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/";
@@ -223,8 +225,28 @@ addEventListener("drop", async (event) => {
 // ---------------------------------------------------------------- editor
 
 const editor = $("editor");
+const colored = $("highlight");
 
-editor.addEventListener("input", () => localStorage.setItem(CODE_KEY, editor.value));
+/** Draws the colored copy of the code under the textarea (highlight.js). */
+function recolor() {
+  // a final newline needs a character after it to take up its line
+  colored.replaceChildren(highlight(editor.value + (editor.value.endsWith("\n") ? " " : "")));
+  syncScroll();
+}
+function syncScroll() {
+  colored.scrollTop = editor.scrollTop;
+  colored.scrollLeft = editor.scrollLeft;
+}
+function setCode(code) {
+  editor.value = code;
+  recolor();
+}
+
+editor.addEventListener("input", () => {
+  localStorage.setItem(CODE_KEY, editor.value);
+  recolor();
+});
+editor.addEventListener("scroll", syncScroll);
 editor.addEventListener("keydown", (event) => {
   if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault();
@@ -237,7 +259,7 @@ editor.addEventListener("keydown", (event) => {
 
 $("example").addEventListener("click", () => {
   if (editor.value.trim() && editor.value !== example && !confirm("Remplacer le code actuel par l'exemple SIRET ?")) return;
-  editor.value = example;
+  setCode(example);
   localStorage.setItem(CODE_KEY, example);
 });
 $("copy-code").addEventListener("click", () => copy(editor.value, "Code copié"));
@@ -536,7 +558,7 @@ try {
 } catch {
   example = "for (const f of files) console.log(f.path);\n";
 }
-editor.value = localStorage.getItem(CODE_KEY) ?? example;
+setCode(localStorage.getItem(CODE_KEY) ?? example);
 await store.init();
 for (const [path, file] of await store.list()) files.set(path, file);
 render();

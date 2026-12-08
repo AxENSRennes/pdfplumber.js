@@ -2,7 +2,8 @@
 // Drives the Atelier page of the built demo (demo/batch/, built by
 // scripts/build-demo.mjs) in real browsers: serves the folder under
 // /pdfplumber.js/ as GitHub Pages does, adds generated PDFs through the file
-// picker, runs the SIRET example and checks the company and number it
+// picker (after checking the syntax colors of the editor), runs the SIRET
+// example and checks the company and number it
 // prints for each (Air France left out, scanned PDFs reported),
 // checks the preview of a file (its pages, its text), checks that the files
 // are still there after a reload (OPFS), then checks
@@ -193,6 +194,29 @@ for (const name of BROWSERS) {
     await page.goto(URL_);
     await isReady();
     check(true, "engine ready");
+
+    // syntax colors: the colored copy holds the same text as the editor,
+    // at the same place, and scrolls with it
+    const colors = await page.evaluate(() => {
+      const editor = document.getElementById("editor");
+      const hl = document.getElementById("highlight");
+      const kinds = [...new Set([...hl.querySelectorAll("span")].map((s) => s.className))].sort();
+      const a = editor.getBoundingClientRect();
+      const b = hl.getBoundingClientRect();
+      const style = (el) => ["font", "paddingTop", "paddingLeft", "tabSize", "lineHeight"].map((k) => getComputedStyle(el)[k]).join("|");
+      editor.scrollTop = 300;
+      editor.dispatchEvent(new Event("scroll"));
+      return {
+        same: hl.textContent.replace(/ $/, "") === editor.value,
+        kinds,
+        box: a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height && style(editor) === style(hl),
+        scrolled: hl.scrollTop === editor.scrollTop && editor.scrollTop > 0,
+      };
+    });
+    check(colors.same, "colored copy: same text as the editor");
+    check(["t-comment", "t-function", "t-keyword", "t-number", "t-regex", "t-string"].every((k) => colors.kinds.includes(k)), "colored copy: kinds of tokens", colors.kinds.join(" "));
+    check(colors.box, "colored copy: same box and font as the editor");
+    check(colors.scrolled, "colored copy: scrolls with the editor");
 
     await page.setInputFiles("#pick-files", files);
     await page.waitForFunction((n) => document.querySelectorAll("#tree li.file").length === n, CASES.length, { timeout: 30_000 });
