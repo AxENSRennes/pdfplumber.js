@@ -281,7 +281,7 @@ h2 {
 /* ---------------------------------------------------------------- preview */
 
 .app.previewing {
-  grid-template-columns: 300px minmax(0, 1fr) minmax(340px, 40%);
+  grid-template-columns: 300px minmax(0, 1fr) minmax(320px, 34%);
 }
 
 .tree li.file {
