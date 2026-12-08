@@ -241,6 +241,8 @@ for (const name of BROWSERS) {
 
     // emptying the list empties the storage
     await page.click("#clear-files");
+    // the list is drawn again once the storage is emptied
+    await page.waitForFunction(() => !document.querySelector("#tree li"), null, { timeout: 30_000 });
     await page.reload();
     await isReady();
     check((await page.locator("#tree li").count()) === 0, "file list emptied");
