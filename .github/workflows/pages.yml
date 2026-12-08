@@ -1,8 +1,8 @@
 # The online demo (demo/) on GitHub Pages: builds the package as it ships
-# (scripts/build.mjs: WebAssembly engine, CMaps, browser build), then the
-# demo's static folder (scripts/build-demo.mjs), checks it in Chromium
-# (scripts/check-demo.mjs, and its workshop page with scripts/check-batch.mjs),
-# and deploys it.
+# (scripts/build.mjs: WebAssembly engine, CMaps, browser build; cached while
+# its sources do not change), then the demo's static folder
+# (scripts/build-demo.mjs), checks it in Chromium (scripts/check-demo.mjs,
+# and its workshop page with scripts/check-batch.mjs), and deploys it.
 #
 # Needs Settings > Pages > Source: "GitHub Actions".
 name: Pages
@@ -40,22 +40,41 @@ jobs:
           node-version-file: .node-version
           cache: npm
 
+      - name: Install Node dependencies
+        run: npm ci
+
+      # The package (dist/) is rebuilt only when what it is built from
+      # changes: the engine, the JavaScript API, the build scripts, the CMap
+      # generator and the toolchains. A change to the demo alone reuses the
+      # cached dist/ and skips Python, Rust and the build.
+      - name: Fingerprint of the package sources
+        id: sources
+        run: echo "pdfplumber=$(git rev-parse HEAD:upstream/pdfplumber-python)" >> "$GITHUB_OUTPUT"
+      - name: Cached package
+        id: dist
+        uses: actions/cache@v4
+        with:
+          path: dist
+          key: dist-${{ steps.sources.outputs.pdfplumber }}-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'js/src/**', 'js/tsconfig.json', 'package.json', 'package-lock.json', 'scripts/build.mjs', 'scripts/build-wasm.mjs', 'scripts/build-cmaps.mjs', 'scripts/build-js.mjs', 'oracle/**', 'pyproject.toml', 'uv.lock', '.python-version', '.node-version') }}
+
       # Python 3.12 (.python-version) and pdfminer.six, for the CMaps
       # (scripts/build-cmaps.mjs runs .venv/bin/python -m oracle.codegen.cmaps)
       - uses: astral-sh/setup-uv@v6
+        if: steps.dist.outputs.cache-hit != 'true'
       - name: Python environment
+        if: steps.dist.outputs.cache-hit != 'true'
         run: uv sync --frozen
 
       - name: Rust toolchain (rust-toolchain.toml)
+        if: steps.dist.outputs.cache-hit != 'true'
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-
-      - name: Install Node dependencies
-        run: npm ci
+        if: steps.dist.outputs.cache-hit != 'true'
 
       - name: Build the package
+        if: steps.dist.outputs.cache-hit != 'true'
         run: node scripts/build.mjs
         env:
           CARGO_BUILD_JOBS: 4
