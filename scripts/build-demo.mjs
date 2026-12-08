@@ -9,6 +9,8 @@
 //
 // Output:
 //   index.html, app.js, style.css      the page (demo/)
+//   batch/                             the batch page (demo/batch/: run a
+//                                      script on many PDFs, in French)
 //   pdfplumber/                        the browser build, as the README's
 //                                      esbuild recipe copies it: index.js
 //                                      and its chunks, worker.js,
@@ -57,6 +59,7 @@ mkdirSync(join(OUT, "pdfplumber"), { recursive: true });
 mkdirSync(join(OUT, "samples"), { recursive: true });
 
 for (const f of ["index.html", "app.js", "style.css"]) copyFileSync(join(SITE, f), join(OUT, f));
+cpSync(join(SITE, "batch"), join(OUT, "batch"), { recursive: true });
 
 // index.js and the chunks it imports, worker.js (one file); not internal.js
 for (const f of readdirSync(join(DIST, "browser")))

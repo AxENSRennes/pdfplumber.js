@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Traitement de PDF par lot · pdfplumber.js</title>
+  <meta name="description" content="Exécuter un script JavaScript sur un lot de PDF, dans le navigateur, avec pdfplumber.js. Les fichiers ne quittent pas l'ordinateur." />
+  <link rel="stylesheet" href="../style.css" />
+  <link rel="stylesheet" href="batch.css" />
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="../">pdfplumber.js</a>
+    <nav class="links">
+      <a href="../">Démo</a>
+      <a href="https://github.com/AxENSRennes/pdfplumber.js/blob/main/docs/public-api.md">API</a>
+      <a href="https://github.com/AxENSRennes/pdfplumber.js">GitHub</a>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1>Traitement de PDF par lot</h1>
+    <p>Ajoutez des PDF, écrivez ou collez un script JavaScript, exécutez-le sur tous les fichiers et
+      copiez le résultat. Tout se passe dans ce navigateur : aucun fichier n'est envoyé.</p>
+  </section>
+
+  <main class="batch">
+    <section class="card" aria-labelledby="h-files">
+      <div class="card-head">
+        <h2 id="h-files">1. Fichiers <span class="count" id="file-count"></span></h2>
+        <div class="actions">
+          <label class="button primary" for="pick-files">Ajouter des PDF</label>
+          <input id="pick-files" type="file" accept="application/pdf,.pdf" multiple hidden />
+          <label class="button" for="pick-folder">Ajouter un dossier</label>
+          <input id="pick-folder" type="file" webkitdirectory multiple hidden />
+          <button class="button" id="clear-files" disabled>Tout retirer</button>
+        </div>
+      </div>
+      <div class="dropzone" id="dropzone">
+        <p id="empty-files">Glissez des PDF ou un dossier ici.</p>
+        <div class="scroll files-scroll" id="files-wrap" hidden>
+          <table class="grid" id="files">
+            <thead><tr><th>#</th><th>Fichier</th><th class="num">Taille</th><th>État</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-script">
+      <div class="card-head">
+        <h2 id="h-script">2. Script</h2>
+        <div class="actions">
+          <span class="note" id="script-note"></span>
+          <button class="button" id="copy-script">Copier le script</button>
+          <button class="button" id="reset-script">Rétablir le script SIRET</button>
+        </div>
+      </div>
+      <textarea id="editor" class="editor" spellcheck="false" autocapitalize="off" autocomplete="off"
+        aria-label="Script JavaScript" wrap="off"></textarea>
+      <details class="help">
+        <summary>Aide : comment écrire un script</summary>
+        <div class="help-body">
+          <p>Le script doit définir une fonction <code>async function traiter(doc)</code>, appelée une fois pour chaque PDF.
+            Elle renvoie un objet (une ligne du tableau de résultats), un tableau d'objets (plusieurs lignes) ou rien.
+            <code>console.log(...)</code> écrit dans le journal. Le script s'exécute dans un Worker : il n'a pas accès à la page.</p>
+          <pre class="ref">doc.nom            nom du fichier
+doc.taille         taille en octets
+doc.pages          les pages (tableau)
+doc.texte()        le texte de toutes les pages (promesse)
+doc.pdf            le document pdfplumber.js : doc.pdf.metadata, ...
+
+page.page_number, page.width, page.height
+await page.extractText()            texte de la page
+await page.extractText({ layout: true })   texte avec la mise en page
+await page.extractWords()           mots : [{ text, x0, x1, top, bottom }, ...]
+await page.search(/SIRET\s*:?\s*([\d ]+)/i)   [{ text, groups, x0, top, ... }, ...]
+await page.extractTables()          tableaux : [[["cellule", ...], ...], ...]
+await page.crop([x0, top, x1, bottom])   une partie de la page (même API)
+await page.chars                    caractères avec police, taille, position</pre>
+          <p>Les options et les noms sont ceux de pdfplumber (Python) :
+            <a href="https://github.com/AxENSRennes/pdfplumber.js/blob/main/docs/public-api.md">référence complète</a>.
+            Le bouton <em>Texte</em> d'un fichier montre ce que <code>extractText()</code> en tire.</p>
+        </div>
+      </details>
+    </section>
+
+    <section class="card" aria-labelledby="h-run">
+      <div class="card-head">
+        <h2 id="h-run">3. Exécution</h2>
+        <div class="actions">
+          <button class="button primary" id="run" disabled>Exécuter sur tous les fichiers</button>
+          <button class="button" id="stop" hidden>Arrêter</button>
+        </div>
+      </div>
+      <div class="progress" id="progress" hidden><div class="bar" id="bar"></div></div>
+      <p class="run-status" id="run-status" aria-live="polite">Chargement du moteur…</p>
+
+      <div class="subhead">
+        <h3>Résultats <span class="count" id="result-count"></span></h3>
+        <div class="actions">
+          <button class="button small" id="copy-tsv" disabled>Copier (tableau)</button>
+          <button class="button small" id="copy-json" disabled>Copier (JSON)</button>
+          <button class="button small" id="download-csv" disabled>Télécharger CSV</button>
+        </div>
+      </div>
+      <div class="scroll results-scroll"><table class="grid" id="results"></table></div>
+
+      <div class="subhead">
+        <h3>Journal</h3>
+        <div class="actions">
+          <button class="button small" id="copy-log">Copier le journal</button>
+        </div>
+      </div>
+      <pre class="log" id="log"></pre>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Avec <a href="https://github.com/AxENSRennes/pdfplumber.js">pdfplumber.js</a>, un portage de
+      <a href="https://github.com/jsvine/pdfplumber">pdfplumber</a> et
+      <a href="https://github.com/pdfminer/pdfminer.six">pdfminer.six</a> · MIT ·
+      <a href="../THIRD_PARTY_NOTICES">Notices</a></p>
+  </footer>
+
+  <dialog class="textview" id="textview">
+    <div class="card-head">
+      <h2 id="textview-title">Texte</h2>
+      <div class="actions">
+        <button class="button small" id="textview-copy">Copier</button>
+        <button class="button small" id="textview-close">Fermer</button>
+      </div>
+    </div>
+    <pre class="text" id="textview-body"></pre>
+  </dialog>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script type="module" src="batch.js"></script>
+</body>
+</html>

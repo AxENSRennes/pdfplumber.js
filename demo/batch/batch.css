@@ -1,0 +1,331 @@
+/* The batch page (index.html), on top of the demo's style.css. */
+
+.batch {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 18px 24px 12px;
+  display: grid;
+  gap: 18px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 16px 18px;
+  min-width: 0;
+}
+
+.card-head,
+.subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.subhead {
+  margin: 18px 0 8px;
+}
+
+.card h2,
+.textview h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.subhead h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.count {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.85em;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ---------------------------------------------------------------- files */
+
+.dropzone {
+  border: 2px dashed var(--border);
+  border-radius: 8px;
+  min-height: 90px;
+  padding: 6px;
+}
+
+.dropzone.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+#empty-files {
+  margin: 0;
+  padding: 26px 12px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.files-scroll {
+  max-height: 320px;
+}
+
+.results-scroll {
+  max-height: 520px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+table.grid {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+table.grid th,
+table.grid td {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+table.grid th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+  z-index: 1;
+}
+
+table.grid td.num,
+table.grid th.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+table.grid td.name {
+  min-width: 14ch;
+  max-width: 40ch;
+  overflow-wrap: anywhere;
+}
+
+table.grid td.mono {
+  font-family: var(--mono);
+}
+
+table.grid tr.failed td {
+  background: color-mix(in srgb, #dc2626 10%, transparent);
+}
+
+table.grid tr.empty-row td {
+  background: color-mix(in srgb, #f59e0b 12%, transparent);
+}
+
+.state {
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.state.ok {
+  color: #16a34a;
+}
+
+.state.err {
+  color: #dc2626;
+}
+
+.state.run {
+  color: var(--accent);
+}
+
+.row-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.link {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 12.5px;
+}
+
+.link:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* ---------------------------------------------------------------- script */
+
+.editor {
+  display: block;
+  width: 100%;
+  min-height: 420px;
+  resize: vertical;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--code-text);
+  font: 13px/1.5 var(--mono);
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+
+.editor:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.help {
+  margin-top: 10px;
+}
+
+.help summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.help-body p {
+  max-width: 900px;
+}
+
+.help code {
+  background: var(--surface-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.ref {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 10px 14px;
+  overflow: auto;
+  font-size: 12.5px;
+}
+
+/* ---------------------------------------------------------------- run */
+
+.progress {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.bar {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.15s;
+}
+
+.run-status {
+  margin: 0;
+  color: var(--muted);
+}
+
+.run-status.err {
+  color: #dc2626;
+  white-space: pre-wrap;
+}
+
+.log {
+  margin: 0;
+  max-height: 260px;
+  min-height: 48px;
+  overflow: auto;
+  background: var(--code-bg);
+  color: var(--code-text);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.log .warn {
+  color: #fbbf24;
+}
+
+.log .error {
+  color: #f87171;
+}
+
+/* ---------------------------------------------------------------- text */
+
+.textview {
+  width: min(1000px, 94vw);
+  max-height: 88vh;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  padding: 16px 18px;
+}
+
+.textview::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.textview pre {
+  margin: 0;
+  max-height: calc(88vh - 90px);
+  overflow: auto;
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 12.5px;
+  white-space: pre;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  background: var(--text);
+  color: var(--bg);
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  box-shadow: var(--shadow);
+  z-index: 10;
+}
+
+@media (max-width: 600px) {
+  .batch {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .card {
+    padding: 12px;
+  }
+}
