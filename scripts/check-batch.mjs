@@ -2,7 +2,8 @@
 // Drives the Atelier page of the built demo (demo/batch/, built by
 // scripts/build-demo.mjs) in real browsers: serves the folder under
 // /pdfplumber.js/ as GitHub Pages does, adds generated PDFs through the file
-// picker, runs the SIRET example and checks the company and number it
+// picker (after checking the syntax colors of the editor), runs the SIRET
+// example and checks the company and number it
 // prints for each (Air France left out, scanned PDFs reported),
 // checks the preview of a file (its pages, its text), checks that the files
 // are still there after a reload (OPFS), then checks
@@ -13,7 +14,10 @@
 //
 //   node scripts/check-batch.mjs [--dir demo/dist] [--browsers chromium,firefox,webkit]
 //                                [--screenshots DIR]
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+//
+// The generated PDFs are written to a temporary folder, removed at the end
+// unless KEEP_PDFS is set.
+import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
@@ -182,7 +186,7 @@ const engines = { chromium, firefox, webkit };
 for (const name of BROWSERS) {
   console.log(name);
   const browser = await engines[name].launch();
-  const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1 });
+  const context = await browser.newContext({ acceptDownloads: true, permissions: name === "chromium" ? ["clipboard-read", "clipboard-write"] : [], viewport: { width: 1280, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1 });
   const page = await context.newPage();
   const errors = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -193,6 +197,29 @@ for (const name of BROWSERS) {
     await page.goto(URL_);
     await isReady();
     check(true, "engine ready");
+
+    // syntax colors: the colored copy holds the same text as the editor,
+    // at the same place, and scrolls with it
+    const colors = await page.evaluate(() => {
+      const editor = document.getElementById("editor");
+      const hl = document.getElementById("highlight");
+      const kinds = [...new Set([...hl.querySelectorAll("span")].map((s) => s.className))].sort();
+      const a = editor.getBoundingClientRect();
+      const b = hl.getBoundingClientRect();
+      const style = (el) => ["font", "paddingTop", "paddingLeft", "tabSize", "lineHeight"].map((k) => getComputedStyle(el)[k]).join("|");
+      editor.scrollTop = 300;
+      editor.dispatchEvent(new Event("scroll"));
+      return {
+        same: hl.textContent.replace(/ $/, "") === editor.value,
+        kinds,
+        box: a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height && style(editor) === style(hl),
+        scrolled: hl.scrollTop === editor.scrollTop && editor.scrollTop > 0,
+      };
+    });
+    check(colors.same, "colored copy: same text as the editor");
+    check(["t-comment", "t-function", "t-keyword", "t-number", "t-regex", "t-string"].every((k) => colors.kinds.includes(k)), "colored copy: kinds of tokens", colors.kinds.join(" "));
+    check(colors.box, "colored copy: same box and font as the editor");
+    check(colors.scrolled, "colored copy: scrolls with the editor");
 
     await page.setInputFiles("#pick-files", files);
     await page.waitForFunction((n) => document.querySelectorAll("#tree li.file").length === n, CASES.length, { timeout: 30_000 });
@@ -211,6 +238,20 @@ for (const name of BROWSERS) {
     check(out.trimEnd().endsWith("9 PDF : 6 avec numéro, 1 photo(s), 2 sans numéro"), "summary line", out);
     check(out.trim().split("\n").length === CASES.length + 3, "output: the table and one line", out);
     check((await page.locator("#status").textContent()).startsWith("Terminé"), "status");
+
+    // "Copier la sortie": the text as shown, and HTML with real tables (Word)
+    if (name === "chromium") {
+      await page.click("#copy-output");
+      await page.waitForFunction(() => document.getElementById("toast").textContent === "Sortie copiée" && !document.getElementById("toast").hidden);
+      const clip = await page.evaluate(async () => {
+        const [item] = await navigator.clipboard.read();
+        const read = async (type) => (item.types.includes(type) ? (await item.getType(type)).text() : null);
+        return { text: await read("text/plain"), html: await read("text/html") };
+      });
+      check(clip.text === out, "copied text: the output as shown");
+      const cells = (clip.html ?? "").match(/<td[\s>][^>]*>?[^<]*<\/td>/g)?.length ?? 0;
+      check(/<table[\s>]/.test(clip.html ?? "") && cells === CASES.length * 4 && clip.html.includes(`>${S1}</td>`) && clip.html.includes("<th"), "copied HTML: a table for Word", (clip.html ?? "").slice(0, 300));
+    }
 
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
@@ -293,5 +334,6 @@ for (const name of BROWSERS) {
 }
 
 server.close();
+if (!process.env.KEEP_PDFS) rmSync(pdfDir, { recursive: true, force: true });
 console.log(failures ? `${failures} failure(s)` : "all checks passed");
 process.exit(failures ? 1 : 0);

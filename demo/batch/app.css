@@ -231,6 +231,7 @@ h2 {
   min-height: 0;
 }
 
+#highlight,
 #editor,
 #output {
   margin: 0;
@@ -243,10 +244,74 @@ h2 {
   overflow: auto;
 }
 
+/* the textarea, transparent, over the colored copy of its text */
+.editor {
+  position: relative;
+  min-height: 0;
+  background: var(--code-bg);
+}
+
+#highlight,
+#editor {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  white-space: pre;
+  word-wrap: normal;
+  letter-spacing: normal;
+}
+
+#highlight {
+  overflow: hidden;
+  pointer-events: none;
+}
+
 #editor {
   resize: none;
-  white-space: pre;
   outline: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--code-text);
+  -webkit-text-fill-color: transparent;
+}
+
+#editor::selection {
+  background: rgba(125, 211, 252, 0.3);
+}
+
+.t-comment {
+  color: #8b9bb4;
+  font-style: italic;
+}
+
+.t-string {
+  color: #a5e3a1;
+}
+
+.t-regex {
+  color: #fbbf24;
+}
+
+.t-number,
+.t-constant {
+  color: #f9a87b;
+}
+
+.t-keyword {
+  color: #c4a5ff;
+}
+
+.t-builtin {
+  color: #f0a6d8;
+}
+
+.t-function {
+  color: #82c4ff;
+}
+
+.t-property {
+  color: #9fd6e8;
 }
 
 #output {

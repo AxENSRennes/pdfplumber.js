@@ -39,7 +39,10 @@
         <button class="btn" id="example" title="Remplacer le code par l'exemple">Exemple SIRET</button>
         <button class="btn" id="copy-code">Copier le code</button>
       </div>
-      <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Code JavaScript"></textarea>
+      <div class="editor">
+        <pre id="highlight" aria-hidden="true"></pre>
+        <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Code JavaScript"></textarea>
+      </div>
       <div class="head">
         <h2>Sortie</h2>
         <span class="grow"></span>
