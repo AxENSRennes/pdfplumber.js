@@ -1,10 +1,13 @@
 // Atelier PDF: a list of PDFs (kept in the browser's private file system,
 // OPFS, when it is available, so they stay after a reload), a JavaScript
-// editor, and the output of the code, which runs in a worker (runner.js)
-// with pdfplumber.js. Nothing leaves the browser.
+// editor, the output of the code, which runs in a worker (runner.js) with
+// pdfplumber.js, and a preview of the file clicked: its pages drawn by
+// pdf.js (from a CDN; the browser's own viewer when pdf.js cannot load) or
+// the text pdfplumber.js extracts. Nothing leaves the browser.
 
 const CODE_KEY = "pdfplumber-atelier-code";
 const EXAMPLE_URL = new URL("exemple-siret.js", import.meta.url);
+const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/";
 
 const $ = (id) => document.getElementById(id);
 const nf = new Intl.NumberFormat("fr-FR");
@@ -122,6 +125,9 @@ function render() {
     const file = files.get(path);
     const item = li(dir ? "file nested" : "file", `📄 ${path.slice(cut + 1)}`);
     item.title = path;
+    item.dataset.path = path;
+    if (path === shown?.path) item.classList.add("selected");
+    item.addEventListener("click", () => preview(path));
     if (dir) item.style.paddingLeft = "28px";
     const s = document.createElement("span");
     s.className = "size";
@@ -130,7 +136,9 @@ function render() {
     x.className = "x";
     x.textContent = "✕";
     x.title = "Retirer";
-    x.addEventListener("click", async () => {
+    x.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      if (path === shown?.path) closePreview();
       files.delete(path);
       await store.remove(path);
       render();
@@ -182,6 +190,7 @@ for (const id of ["pick-files", "pick-folder"])
 
 $("clear-files").addEventListener("click", async () => {
   if (!confirm(`Retirer les ${files.size} fichiers ?`)) return;
+  closePreview();
   files.clear();
   await store.clear();
   render();
@@ -321,6 +330,176 @@ function print(level, text) {
 
 $("copy-output").addEventListener("click", () => copy($("output").textContent, "Sortie copiée"));
 $("clear-output").addEventListener("click", () => $("output").replaceChildren());
+
+// ---------------------------------------------------------------- preview
+
+let pdfjs = null; // Promise of the pdf.js module, or of null when it cannot load
+let shown = null; // { path, doc?, url?, text?, observer? }
+let textWorker = null;
+let textId = 0;
+const textWaiters = new Map();
+
+function loadPdfjs() {
+  pdfjs ??= import(/* @vite-ignore */ PDFJS + "build/pdf.min.mjs").then(
+    (lib) => {
+      lib.GlobalWorkerOptions.workerSrc = PDFJS + "build/pdf.worker.min.mjs";
+      return lib;
+    },
+    () => null,
+  );
+  return pdfjs;
+}
+
+/** The text of each page, from pdfplumber.js in a worker of its own (a run
+ * of the code may be going on in the other). */
+function extractText(file) {
+  if (!textWorker) {
+    textWorker = new Worker(new URL("runner.js", import.meta.url), { type: "module" });
+    textWorker.onmessage = ({ data }) => {
+      if (data.type !== "text") return;
+      textWaiters.get(data.id)?.(data);
+      textWaiters.delete(data.id);
+    };
+  }
+  const id = ++textId;
+  return new Promise((resolve) => {
+    textWaiters.set(id, resolve);
+    textWorker.postMessage({ type: "text", id, file });
+  });
+}
+
+function closePreview() {
+  if (!shown) return;
+  shown.observer?.disconnect();
+  shown.doc?.destroy();
+  if (shown.url) URL.revokeObjectURL(shown.url);
+  shown = null;
+  $("preview").hidden = true;
+  document.querySelector(".app").classList.remove("previewing");
+  for (const li of document.querySelectorAll("#tree li.selected")) li.classList.remove("selected");
+}
+
+async function preview(path) {
+  const file = files.get(path);
+  if (!file) return;
+  if (shown?.path === path) return;
+  const textMode = shown && !$("preview-text").hidden;
+  closePreview();
+  const current = (shown = { path });
+  for (const li of document.querySelectorAll("#tree li")) li.classList.toggle("selected", li.dataset.path === path);
+  document.querySelector(".app").classList.add("previewing");
+  $("preview").hidden = false;
+  $("preview-name").textContent = path.split("/").at(-1);
+  $("preview-name").title = path;
+  $("preview-info").textContent = size(file.size);
+  $("preview-text").textContent = "";
+  setView(textMode ? "text" : "pages");
+
+  const pages = $("preview-pages");
+  pages.replaceChildren(message("Chargement…"));
+  const lib = await loadPdfjs();
+  if (current !== shown) return;
+  if (!lib) {
+    // no pdf.js (offline, CDN blocked): the browser's own viewer
+    current.url = URL.createObjectURL(file);
+    const frame = document.createElement("iframe");
+    frame.src = current.url;
+    frame.title = path;
+    const box = document.createElement("div");
+    box.className = "page";
+    box.style.height = "100%";
+    box.append(frame);
+    pages.replaceChildren(box);
+    return;
+  }
+  try {
+    const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    if (current !== shown) return doc.destroy();
+    current.doc = doc;
+    $("preview-info").textContent = `${doc.numPages} page${doc.numPages > 1 ? "s" : ""} · ${size(file.size)}`;
+    drawPages(current, pages);
+  } catch (error) {
+    if (current === shown) pages.replaceChildren(message(`Aperçu impossible : ${error.message}`));
+  }
+}
+
+/** One box per page, as wide as the panel; a page is drawn when it scrolls
+ * into view, at the width its box has then. */
+async function drawPages(current, pages) {
+  const { doc } = current;
+  const boxes = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = await doc.getPage(n);
+    if (current !== shown) return;
+    const base = page.getViewport({ scale: 1 });
+    const box = document.createElement("div");
+    box.className = "page";
+    box.style.aspectRatio = `${base.width} / ${base.height}`;
+    const label = document.createElement("span");
+    label.className = "page-label";
+    label.textContent = `${n} / ${doc.numPages}`;
+    box.append(label);
+    box.page = page;
+    boxes.push(box);
+    if (n === 1) pages.replaceChildren();
+    pages.append(box);
+  }
+  current.observer = new IntersectionObserver(
+    (seen) => {
+      for (const { target, isIntersecting } of seen) {
+        if (!isIntersecting || target.drawn) continue;
+        target.drawn = true;
+        const page = target.page;
+        const scale = (target.clientWidth / page.getViewport({ scale: 1 }).width) * Math.min(devicePixelRatio || 1, 2);
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        target.prepend(canvas);
+        page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise.then(
+          () => (target.dataset.drawn = "1"),
+          () => {},
+        );
+      }
+    },
+    { root: pages, rootMargin: "400px 0px" },
+  );
+  for (const box of boxes) current.observer.observe(box);
+}
+
+function message(text) {
+  const p = document.createElement("p");
+  p.className = "message";
+  p.textContent = text;
+  return p;
+}
+
+async function setView(view) {
+  $("view-pages").setAttribute("aria-pressed", String(view === "pages"));
+  $("view-text").setAttribute("aria-pressed", String(view === "text"));
+  $("preview-pages").hidden = view !== "pages";
+  $("preview-text").hidden = view !== "text";
+  $("copy-text").hidden = view !== "text";
+  const current = shown;
+  if (view !== "text" || !current || current.text !== undefined) return;
+  current.text = null;
+  $("preview-text").textContent = "Extraction du texte avec pdfplumber.js…";
+  const result = await extractText(files.get(current.path));
+  if (current !== shown) return;
+  current.text = result.error
+    ? result.error
+    : result.pages.map((t, i) => `──────── page ${i + 1} / ${result.pages.length} ────────\n${t}`).join("\n\n");
+  if (!result.error && !result.pages.some((t) => t.trim())) current.text = "(aucun texte : PDF scanné ou sans caractères)";
+  $("preview-text").textContent = current.text;
+}
+
+$("view-pages").addEventListener("click", () => setView("pages"));
+$("view-text").addEventListener("click", () => setView("text"));
+$("preview-close").addEventListener("click", closePreview);
+$("copy-text").addEventListener("click", () => copy($("preview-text").textContent, "Texte copié"));
+addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && shown && document.activeElement !== editor) closePreview();
+});
 
 // ---------------------------------------------------------------- misc
 

@@ -3,10 +3,12 @@
 // scripts/build-demo.mjs) in real browsers: serves the folder under
 // /pdfplumber.js/ as GitHub Pages does, adds generated PDFs through the file
 // picker, runs the SIRET example and checks the SIRET it prints for each,
-// checks that the files are still there after a reload (OPFS), then checks
+// checks the preview of a file (its pages, its text), checks that the files
+// are still there after a reload (OPFS), then checks
 // code that does not compile, code that throws (the line is reported), a
 // returned value, download(), and stopping an endless script. Any console
-// error fails the run. Needs no network.
+// error fails the run. Needs no network (without it, the preview shows the
+// browser's own PDF viewer instead of pdf.js).
 //
 //   node scripts/check-batch.mjs [--dir demo/dist] [--browsers chromium,firefox,webkit]
 //                                [--screenshots DIR]
@@ -200,6 +202,25 @@ for (const name of BROWSERS) {
       check(await page.locator("#stop").isHidden(), "no stop button when idle");
       await page.screenshot({ path: join(SHOTS, `batch-${name}.png`) });
     }
+
+    // the preview: pages drawn by pdf.js (from a CDN), or the browser's own
+    // viewer without network; the text pdfplumber.js extracts
+    await page.locator("#tree li.file", { hasText: "05-deux-pages" }).click();
+    await page
+      .waitForFunction(() => document.querySelector("#preview-pages .page[data-drawn], #preview-pages iframe"), null, { timeout: 30_000 })
+      .then(
+        () => check(true, "preview shows the pages"),
+        () => check(false, "preview shows the pages"),
+      );
+    check((await page.locator("#tree li.selected").textContent()).includes("05-deux-pages"), "previewed file selected");
+    await page.click("#view-text");
+    await page.waitForFunction((a) => document.getElementById("preview-text").textContent.replace(/\s/g, "").includes(`SIRET${a}`), A, { timeout: 30_000 }).then(
+      () => check(true, "preview text"),
+      async () => check(false, "preview text", await page.locator("#preview-text").textContent()),
+    );
+    check(await page.locator("#copy-text").isVisible(), "copy button in text view");
+    await page.click("#preview-close");
+    check(await page.locator("#preview").isHidden(), "preview closed");
 
     // the files and the code stay after a reload
     await page.locator("#editor").fill("// gardé\nreturn files.length;");
